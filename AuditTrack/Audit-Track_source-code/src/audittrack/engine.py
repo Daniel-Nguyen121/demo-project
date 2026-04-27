@@ -88,7 +88,7 @@ class AuditEngine:
         )
         self.logger.close()
 
-    def audit_frame(self, frame_id: int) -> DecisionTrace:
+    def audit_frame(self, frame_id: int, domain_context: object = None) -> DecisionTrace:
         """
         Read the tracker's state for the current frame and produce a DecisionTrace.
 
@@ -163,6 +163,7 @@ class AuditEngine:
             deaths=deaths,
             confirmations=confirmations,
             audit_overhead_ms=audit_overhead_ms,
+            domain_context=domain_context,
         )
 
         # ----- log -----

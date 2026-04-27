@@ -238,6 +238,13 @@ class DecisionTrace:
 
     audit_overhead_ms: float = 0.0
     total_tracker_ms: float = 0.0
+    # domain_context: typed `object` (not FrameDomainContext) intentionally to avoid
+    # circular imports: core/schemas.py must not import from domain/schemas.py.
+    # At runtime this field holds a FrameDomainContext instance or None.
+    # Use `from audittrack.domain.schemas import FrameDomainContext` and cast at
+    # call sites. A TYPE_CHECKING guard or Protocol would be the ideal solution;
+    # `object` is used here as a necessary architectural concession.
+    domain_context: object = None  # FrameDomainContext or None; populated by DomainContextExtractor
 
 
 # ---------------------------------------------------------------------------
@@ -257,3 +264,8 @@ class FailureRecord:
     tracker_name: str = ""
     dataset: str = ""
     sequence: str = ""
+    # domain_context: typed `object` (not FrameDomainContext) intentionally to avoid
+    # circular imports: core/schemas.py must not import from domain/schemas.py.
+    # At runtime this field holds a FrameDomainContext instance or None.
+    # Propagated from FailureAttributor.classify_error(domain_context=...) parameter.
+    domain_context: object = None  # FrameDomainContext snapshot at time of failure; propagated from DecisionTrace

@@ -62,6 +62,7 @@ class FailureAttributor:
         tracker_name: str = "",
         dataset: str = "",
         sequence: str = "",
+        domain_context: object = None,
     ) -> FailureRecord:
         """
         Classify a single tracking error.
@@ -78,6 +79,11 @@ class FailureAttributor:
             All detections in the frame.
         audit_log : dict, optional
             Audit data for the frame (decompositions, margins, etc.).
+        domain_context : object, optional
+            FrameDomainContext snapshot at the time of failure. When provided,
+            it is propagated to FailureRecord.domain_context so that
+            DomainAwareExplainer.explain_failure_with_domain() can access
+            the domain features at the time of each failure event.
 
         Returns
         -------
@@ -116,6 +122,7 @@ class FailureAttributor:
             tracker_name=tracker_name,
             dataset=dataset,
             sequence=sequence,
+            domain_context=domain_context,
         )
 
     # ------------------------------------------------------------------
@@ -179,7 +186,11 @@ class FailureAttributor:
                 inn = np.asarray(innovation)
                 inn_cov = np.asarray(innovation_cov)
                 try:
-                    inn_norm = float(np.sqrt(inn @ np.linalg.inv(inn_cov) @ inn))
+                    # Use pseudoinverse (pinv) instead of inv for numerical stability.
+                    # np.linalg.inv raises only for exactly singular matrices; near-singular
+                    # matrices silently produce garbage values. pinv handles both via SVD.
+                    # max(0.0, ...) guards against floating-point negatives before sqrt.
+                    inn_norm = float(np.sqrt(max(0.0, inn @ np.linalg.pinv(inn_cov) @ inn)))
                     if inn_norm > self.innovation_multiplier:
                         return (
                             "motion_surprise",

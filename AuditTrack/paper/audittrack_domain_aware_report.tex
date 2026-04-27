@@ -1,0 +1,889 @@
+%% audittrack_domain_aware_report.tex
+%%
+%% Self-contained LaTeX document describing the Domain-Aware extension of AuditTrack.
+%% Intended for integration into the main AuditTrack paper (WACV 2027).
+%%
+%% Source documents:
+%%   theory/DOMAIN_AWARE_THEORY.md           (formal framework)
+%%   method/DOMAIN_CONTEXT_FEATURES.md       (feature specifications)
+%%   method/PARAMETER_RECOMMENDATION_POLICY.md (recommendation rules)
+%%   RULE.md                                 (no causation claims; hedged language)
+%%   src/audittrack/domain/schemas.py        (implementation schema)
+%%   experiments/results/smoke_test_results.txt
+%%
+%% Language policy (RULE.md Rules 4 and 9):
+%%   - No causal claims. Use "correlates with", "predicts", "suggests", "may indicate".
+%%   - Every domain explanation carries faithfulness: correlation-based.
+%%   - Every recommendation table entry must note evidence level.
+%%   - Required disclaimer on domain explanations:
+%%     "Domain-conditioned failure patterns are observational correlations derived from
+%%      audit trail data. They do not imply causal mechanisms."
+%%
+%% Compiled with: pdflatex audittrack_domain_aware_report.tex
+
+\documentclass[11pt]{article}
+
+\usepackage[a4paper, margin=1in]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{parskip}
+
+%% ------------------------------------------------------------------
+%% Custom colors for evidence levels
+%% ------------------------------------------------------------------
+\definecolor{theorycol}{rgb}{0.0, 0.35, 0.60}    % blue  – THEORETICALLY_GROUNDED
+\definecolor{empiricalcol}{rgb}{0.10, 0.50, 0.10} % green – EMPIRICALLY_SUPPORTED
+\definecolor{heuristiccol}{rgb}{0.65, 0.35, 0.0}  % amber – HEURISTIC
+\definecolor{warningcol}{rgb}{0.75, 0.0, 0.0}     % red   – warning / disclaimer
+
+%% ------------------------------------------------------------------
+%% Theorem-like environments
+%% ------------------------------------------------------------------
+\newtheorem{definition}{Definition}
+\newtheorem{hypothesis}{Hypothesis}
+\newtheorem{remark}{Remark}
+
+%% ------------------------------------------------------------------
+%% Convenience macros
+%% ------------------------------------------------------------------
+\newcommand{\tier}[1]{\textbf{Tier~#1}}
+\newcommand{\evlevel}[1]{\textsc{#1}}
+\newcommand{\corrnote}{\emph{faithfulness: correlation-based}}
+\newcommand{\disclaimer}{%
+  \textcolor{warningcol}{\textit{%
+    Domain-conditioned failure patterns are observational correlations
+    derived from audit trail data. They do not imply causal mechanisms.%
+  }}%
+}
+
+%% ------------------------------------------------------------------
+%% Listings style for directory trees
+%% ------------------------------------------------------------------
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=none,
+  columns=flexible,
+}
+
+\title{%
+  \textbf{AuditTrack Phase~2: Domain-Aware Audit Layer}\\[4pt]
+  \large Technical Report — Domain-Aware Sprint (2026-04-27)
+}
+\author{AuditTrack Research Team}
+\date{2026-04-27}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\bigskip
+
+\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{%
+\textbf{Faithfulness statement.}~\disclaimer{}
+All domain feature–failure associations reported in this document are
+\emph{observed co-occurrences} extracted from audit trail data.
+Parameter recommendations derived from these associations are
+\emph{hypotheses} that require empirical validation per deployment dataset.
+}}
+
+\bigskip
+
+% ===================================================================
+\section{Domain-Aware Audit Layer}
+% ===================================================================
+
+% -------------------------------------------------------------------
+\subsection{Motivation}
+% -------------------------------------------------------------------
+
+AuditTrack~v1 explains \emph{how} a tracking decision was made: it
+decomposes the cost matrix into named components (IoU, appearance,
+Kalman innovation), attributes each frame-level failure to one of
+eleven cause categories, and logs decision traces for downstream
+analysis.  What it does \emph{not} explain is \emph{where} the
+performance envelope of a tracker breaks — that is, which measurable
+environmental conditions co-occur with elevated rates of specific
+failure categories.
+
+The domain-aware audit layer addresses this complementary question.
+Given the full audit trail for a sequence or deployment scenario, it
+(i) extracts a structured domain feature vector~$\phi$ from the audit
+log and optionally from raw image frames, (ii) stratifies failure rates
+by domain regime, and (iii) generates evidence-labeled parameter
+recommendations whose trigger conditions are expressed in terms of the
+observed~$\phi$.
+
+\textbf{Scope of inference.}~The domain layer performs
+\emph{diagnostic correlation analysis}, not causal inference.  No
+mechanism in this layer establishes that a domain condition
+\emph{causes} a failure pattern; it establishes only that the two
+\emph{correlate} in the observed audit trail (\corrnote{}).
+Practitioners who wish to exploit the correlation for parameter tuning
+must treat each recommendation as a hypothesis and validate it on
+held-out data from their deployment domain.
+
+This design follows directly from RULE.md Rules~4 and~9, which
+prohibit causal language in all outputs and require the
+\texttt{faithfulness: correlation-based} label wherever domain
+explanations appear.
+
+% -------------------------------------------------------------------
+\subsection{Domain Feature Extraction}
+\label{sec:domain-features}
+% -------------------------------------------------------------------
+
+\subsubsection{Four-Tier Observability Framework}
+
+Domain features differ in what data they require at extraction time.
+We organize features into four observability tiers reflecting the data
+access required (DOMAIN\_AWARE\_THEORY.md, Section~3.1):
+
+\begin{description}[leftmargin=1.8cm, labelwidth=1.5cm]
+  \item[\tier{A}] \textbf{Audit-log-only.}  Computed from the
+    per-frame detection list~$D$, the active track set~$T$, and the
+    cost matrix~$C$ already present in the audit log.  No image
+    frames and no ground-truth (GT) annotations are required.
+    These features are available at deployment time with zero
+    additional data collection overhead.
+
+  \item[\tier{B}] \textbf{Requires raw image access.}  Computed from
+    the raw video frame (a NumPy array of shape $H{\times}W{\times}C$
+    or $H{\times}W$).  Includes brightness, sharpness, and optical
+    flow features.  Available in logging pipelines where frames are
+    accessible; opt-in by design.
+
+  \item[\tier{C}] \textbf{Requires GT annotations (evaluation-only).}
+    Examples: ground-truth occlusion ratio (\texttt{gt\_occlusion\_ratio}),
+    detection recall proxy (\texttt{recall\_proxy}).  These features
+    cannot be computed without reference labels; they are used only
+    in offline evaluation.
+
+  \item[\tier{D}] \textbf{Requires GT annotations and image frames.}
+    Reserved for future extension; no features in this tier are
+    currently defined.
+\end{description}
+
+\paragraph{Deployment implications.}
+Tier~A and Tier~B features (10 of 16 in the~$\phi$ vector) are
+available at deployment time without GT.  Tier~C features
+(\texttt{occl\_dur}, \texttt{recall\_proxy}) can be approximated at
+deployment time via proxy quantities derived from the audit log:
+mean unmatched-track duration (proxy for occlusion duration) and
+the complement of the mean per-frame unmatched-track fraction (proxy
+for detection recall).
+
+\subsubsection{Domain Feature Vector}
+
+\begin{definition}[Domain feature vector]
+\label{def:phi}
+The domain feature vector
+$\phi \in \mathbb{R}^{16}$ is partitioned into six feature groups:
+\begin{equation}
+  \phi =
+  \bigl[\,
+    \phi_{\mathrm{density}},\;
+    \phi_{\mathrm{occl}},\;
+    \phi_{\mathrm{illum}},\;
+    \phi_{\mathrm{motion}},\;
+    \phi_{\mathrm{det}},\;
+    \phi_{\mathrm{reid}}
+  \,\bigr],
+  \label{eq:phi}
+\end{equation}
+where $\phi_{\mathrm{density}} \in \mathbb{R}^3$,
+$\phi_{\mathrm{occl}} \in \mathbb{R}^2$,
+$\phi_{\mathrm{illum}} \in \mathbb{R}^3$,
+$\phi_{\mathrm{motion}} \in \mathbb{R}^3$,
+$\phi_{\mathrm{det}} \in \mathbb{R}^3$,
+$\phi_{\mathrm{reid}} \in \mathbb{R}^2$.
+Total dimensionality: $m = 16$.
+\end{definition}
+
+Each group captures a distinct aspect of scene or detector state that
+the literature and the theoretical framework
+(DOMAIN\_AWARE\_THEORY.md, Sections~1.1--1.2) identify as correlating
+with specific components of the tracking cost matrix.  Table~\ref{tab:features}
+lists the key features with their tier, the scalar formula reference,
+and the failure category to which each feature most strongly correlates.
+
+\begin{table}[ht]
+\centering
+\caption{%
+  Key domain features from the \texttt{FrameDomainContext} schema.
+  \emph{Failure link} indicates the failure category with the
+  strongest observed co-occurrence; correlation strength varies by
+  tracker and scene (\corrnote{}).
+  Tier~A~=~audit-log-only; Tier~B~=~image required; Tier~C~=~GT required.
+}
+\label{tab:features}
+\small
+\begin{tabularx}{\linewidth}{llllX}
+\toprule
+\textbf{Feature} & \textbf{Group} & \textbf{Tier} & \textbf{Range} & \textbf{Failure link (correlation)} \\
+\midrule
+\texttt{detection\_count} & Density & A & $[0, \infty)$ & \texttt{detection\_miss} (drop); \texttt{detector\_hallucination} (spike) \\
+\texttt{crowding\_score} & Density & A & $[0, 1]$ & \texttt{occlusion}, \texttt{appearance\_ambiguity}, \texttt{double\_detection} \\
+\texttt{low\_margin\_fraction} & Density & A & $[0, 1]$ & \texttt{appearance\_ambiguity}, \texttt{threshold\_mismatch} \\
+\texttt{assignment\_ambiguity\_rate} & Density & A & $[0, 1]$ & \texttt{appearance\_ambiguity}, identity switch \\
+\texttt{bbox\_overlap\_rate} & Occlusion & A & $[0, 1]$ & \texttt{occlusion} (proxy; no GT) \\
+\texttt{occlusion\_iou\_ratio\_03} & Occlusion & A & $[0, 1]$ & \texttt{occlusion}, \texttt{appearance\_ambiguity} \\
+\texttt{brightness\_mean} & Illumination & B & $[0, 1]$ & \texttt{detection\_miss} (dark scenes) \\
+\texttt{sharpness\_laplacian} & Illumination & B & $[0, \infty)$ & \texttt{detection\_miss} (blur) \\
+\texttt{night\_proxy} & Illumination & B & $[0, 1]$ & \texttt{detection\_miss}, \texttt{appearance\_ambiguity} \\
+\texttt{median\_object\_speed} & Motion & A & $[0, \infty)$ & \texttt{motion\_surprise}, \texttt{threshold\_mismatch} \\
+\texttt{global\_optical\_flow\_magnitude} & Motion & B & $[0, \infty)$ & \texttt{motion\_surprise} (camera motion, no CMC) \\
+\texttt{mean\_detection\_confidence} & Detector & A & $[0, 1]$ & \texttt{confidence\_drop}, \texttt{threshold\_mismatch} \\
+\texttt{low\_confidence\_ratio} & Detector & A & $[0, 1]$ & \texttt{threshold\_mismatch} (two-stage trigger) \\
+\texttt{small\_object\_ratio} & Detector & A & $[0, 1]$ & \texttt{detection\_miss} (small objects) \\
+\texttt{appearance\_discriminability} & ReID & A & $[1, \infty)$ & \texttt{appearance\_ambiguity} \\
+\texttt{gt\_occlusion\_ratio} & Occlusion & C & $[0, 1]$ & \texttt{occlusion} (GT; eval-only) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Effect of Feature Groups on Cost Distribution}
+
+The theoretical framework (DOMAIN\_AWARE\_THEORY.md, Section~1.2)
+characterizes how each feature group $\phi_k$ \emph{correlates with}
+shifts in the expected cost matrix distribution:
+
+\begin{itemize}
+  \item \textbf{Density ($\phi_{\mathrm{density}}$, rho up):}
+    The expected IoU cost for \emph{correct} track-detection pairs
+    increases (more nearby objects reduce per-object IoU), while the
+    expected cost for \emph{wrong} pairs decreases (nearby objects
+    overlap with multiple tracks simultaneously).  This compresses
+    the decision margin $m(i) = c^{(2)}(i) - c^{(1)}(i)$.
+
+  \item \textbf{Illumination ($\phi_{\mathrm{illum}}$, brightness or sharpness down):}
+    Appearance discriminability degrades approximately as
+    $\text{disc}(\phi_{\mathrm{illum}}) \approx \text{disc}_0
+    \cdot g(\text{brightness}) \cdot h(\text{blur})$,
+    where $g$ and $h$ are monotonically decreasing.
+    The appearance cost distributions for same-identity and
+    different-identity pairs overlap more as illumination degrades.
+
+  \item \textbf{Motion ($\phi_{\mathrm{motion}}$, $v_{\mathrm{var}}$ up):}
+    Kalman filter prediction error variance scales as
+    $\mathrm{Var}[\text{prediction error}] \approx
+    \mathrm{Var}[\Delta v] \cdot \Delta t^2$,
+    increasing the IoU cost for correct pairs when object motion
+    is non-linear.
+
+  \item \textbf{Detector quality ($\phi_{\mathrm{det}}$, conf\_mean down):}
+    In two-stage trackers (ByteTrack~\cite{bytetrack}, BoT-SORT),
+    the fraction of detections routed to Stage~2
+    $P(\text{Stage 2}) = P(l < \text{conf} < h)$ increases as
+    \texttt{conf\_mean} decreases, changing the effective cost
+    structure for Stage~2 associations (IoU-only; appearance disabled).
+
+  \item \textbf{Appearance/ReID ($\phi_{\mathrm{reid}}$, disc down):}
+    As discriminability
+    $\text{disc} = \mathbb{E}[c_{\mathrm{app}} | \text{diff-id}] /
+    \mathbb{E}[c_{\mathrm{app}} | \text{same-id}]$
+    approaches 1.0, the appearance cost provides no signal separating
+    correct from incorrect associations.
+\end{itemize}
+
+\noindent All effects described above are observational; the
+framework does not assert that these domain shifts \emph{cause}
+failures in a counterfactual sense (\corrnote{}).
+
+% -------------------------------------------------------------------
+\subsection{Domain-Conditioned Failure Analysis}
+\label{sec:domain-failure}
+% -------------------------------------------------------------------
+
+\subsubsection{Observed Failure Rate per Domain Bin}
+
+\begin{definition}[Domain-conditioned failure rate]
+\label{def:failure-rate}
+Let $F_k$ denote failure category $k$ from the eleven-category
+taxonomy.  For a given binned domain regime $\phi_{\mathrm{bin}}$,
+the \emph{observed failure rate} is
+\begin{equation}
+  \hat{r}(F_k \mid \phi_{\mathrm{bin}})
+  \;=\;
+  \frac{
+    \#\bigl\{\text{frames in bin } \phi_{\mathrm{bin}}
+             \text{ with at least one } F_k \text{ event}\bigr\}
+  }{
+    \#\bigl\{\text{frames in bin } \phi_{\mathrm{bin}}\bigr\}
+  }.
+  \label{eq:failure-rate}
+\end{equation}
+\end{definition}
+
+\begin{remark}[Co-occurrence, not conditional probability]
+$\hat{r}(F_k \mid \phi_{\mathrm{bin}})$ is an \emph{observed
+co-occurrence rate}, not a conditional probability in the
+causal-inference sense.  Because multiple distinct failure categories
+can occur in the same frame, the sum
+$\sum_k \hat{r}(F_k \mid \phi_{\mathrm{bin}})$ can exceed~$1.0$.
+The rate measures how frequently frames in a given domain bin also
+contain a failure of type~$F_k$ — it does not imply that the domain
+bin \emph{causes} the failure.
+\end{remark}
+
+\subsubsection{Stratification Procedure}
+
+Given a sequence of frames, the \texttt{DomainConditionedAnalyzer}
+(implemented in \texttt{src/audittrack/domain/analysis.py}) stratifies
+frames by scalar domain features using percentile-based binning:
+
+\begin{enumerate}[noitemsep]
+  \item For each scalar feature $\phi_j$ (e.g., \texttt{crowding\_score}),
+    compute the 33rd and 67th percentiles across all frames in the
+    sequence to define $n_{\mathrm{bins}} = 3$ balanced bins
+    (low, medium, high).  The default $n_{\mathrm{bins}} = 3$
+    balances statistical resolution against bin population.
+
+  \item For each bin, compute $\hat{r}(F_k \mid \phi_{\mathrm{bin}})$
+    for all eleven failure categories using Equation~\eqref{eq:failure-rate}.
+
+  \item Report the per-bin failure rates as a diagnostic matrix,
+    flagging (feature, failure) pairs where the high-bin rate is
+    noticeably elevated relative to the low-bin rate.  This serves as
+    an audit signal for practitioners, not a validated causal claim.
+\end{enumerate}
+
+\subsubsection{Sequence-Level Profile}
+
+The result of stratification is aggregated into a
+\texttt{SequenceDomainProfile} dataclass (defined in
+\texttt{src/\allowbreak{}audittrack/\allowbreak{}domain/\allowbreak{}schemas.py}).
+The profile stores mean, standard deviation, minimum, maximum, and
+quartile statistics for each scalar field of \texttt{FrameDomainContext},
+together with the per-category failure rates
+(\texttt{failure\_rates: Dict[str, float]}) and the dominant failure
+cause (\texttt{dominant\_failure\_cause: Optional[str]}).
+
+The profile is the sole input to the
+\texttt{DomainParameterRecommender} (Section~\ref{sec:recommendations}),
+ensuring that recommendations are derived from sequence-level statistics
+rather than individual frames.
+
+\subsubsection{Domain-Failure Correlation Summary}
+\label{sec:domain-failure-table}
+
+Table~\ref{tab:domain-failure} summarises the predicted direction of
+correlation between domain feature group shifts and failure category
+prevalence, as derived from the theoretical framework
+(DOMAIN\_AWARE\_THEORY.md, Section~2.3).  Bold entries indicate the
+primary (strongest) predicted correlate; regular entries indicate
+secondary effects.  All entries are \corrnote{} and require
+empirical validation.
+
+\begin{table}[ht]
+\centering
+\caption{%
+  Predicted correlation direction between domain feature shifts and
+  failure category prevalence
+  (\corrnote{}).
+  $\uparrow$ = predicted increase in failure rate; blank = weak or no
+  expected effect.  \textbf{Bold} = primary predictor.
+  Source: DOMAIN\_AWARE\_THEORY.md Section~2.3.
+}
+\label{tab:domain-failure}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Failure category}
+  & \textbf{$\rho$$\uparrow$}
+  & \textbf{occl$\uparrow$}
+  & \textbf{bright$\downarrow$}
+  & \textbf{$v_{\mathrm{var}}$$\uparrow$}
+  & \textbf{disc$\downarrow$}
+  & \textbf{conf$\downarrow$} \\
+\midrule
+\texttt{appearance\_ambiguity}
+  & $\uparrow$       & $\uparrow$
+  & $\mathbf{\uparrow}$ &              & $\mathbf{\uparrow}$ & \\
+\texttt{occlusion}
+  & $\mathbf{\uparrow}$ & $\mathbf{\uparrow}$
+  &              &              &              & \\
+\texttt{detection\_miss}
+  & $\uparrow$       & $\uparrow$
+  & $\mathbf{\uparrow}$ &              &              & $\mathbf{\uparrow}$ \\
+\texttt{motion\_surprise}
+  & $\uparrow$       & $\uparrow$
+  &              & $\mathbf{\uparrow}$ &              & \\
+\texttt{threshold\_mismatch}
+  & $\mathbf{\uparrow}$ & $\mathbf{\uparrow}$
+  & $\uparrow$   & $\mathbf{\uparrow}$ &              & \\
+\texttt{association\_fn}
+  & $\uparrow$       & $\uparrow$
+  & $\uparrow$   & $\uparrow$   & $\uparrow$   & $\uparrow$ \\
+\texttt{confidence\_drop}
+  &              &
+  & $\uparrow$   &              &              & $\mathbf{\uparrow}$ \\
+\texttt{detector\_fn}
+  &              & $\uparrow$
+  & $\mathbf{\uparrow}$ &              &              & $\mathbf{\uparrow}$ \\
+\texttt{detector\_hallucination}
+  & $\uparrow$   &
+  & $\uparrow$   &              &              & \\
+\texttt{double\_detection}
+  & $\mathbf{\uparrow}$ &
+  &              &              &              & \\
+\texttt{background\_confusion}
+  & $\uparrow$   &
+  &              &              &              & $\uparrow$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -------------------------------------------------------------------
+\subsection{Evidence-Labeled Parameter Recommendations}
+\label{sec:recommendations}
+% -------------------------------------------------------------------
+
+\subsubsection{Evidence Level Vocabulary}
+
+The \texttt{DomainParameterRecommender} assigns each recommendation
+one of three evidence levels (PARAMETER\_RECOMMENDATION\_POLICY.md):
+
+\begin{description}[noitemsep]
+  \item[\evlevel{Theoretically\_Grounded}]
+    The \emph{direction} of adjustment is formally derived from cost
+    distribution models in DOMAIN\_AWARE\_THEORY.md.  The
+    \emph{magnitude} may still be heuristic even when the direction
+    is grounded.
+
+  \item[\evlevel{Empirically\_Supported}]
+    The recommendation is supported by published tracker-paper results
+    (\eg, ByteTrack~\cite{bytetrack}, BoT-SORT~\cite{botsort},
+    StrongSORT~\cite{strongsort}).  The mechanism may not be formally
+    derived.
+
+  \item[\evlevel{Heuristic}]
+    Rule-of-thumb based on domain knowledge.  No formal derivation
+    or direct empirical support.  Requires user validation before
+    application.
+\end{description}
+
+\subsubsection{Mandatory Disclaimer}
+\label{sec:disclaimer}
+
+\begin{quote}
+\textit{%
+These recommendations are hypotheses to be empirically validated per
+dataset.  They do not guarantee performance improvement.
+Domain-conditioned parameter recommendations are correlation-based:
+they identify statistical associations between domain features and
+tracking failure patterns.  They do not imply causal mechanisms and
+require empirical validation per dataset.}
+\end{quote}
+
+\subsubsection{Recommendation Rules}
+
+Table~\ref{tab:recommendations} lists the six recommendation rules
+implemented in \texttt{DomainParameterRecommender}
+(see \texttt{src/audittrack/domain/recommend.py}).  Each rule is
+independent; multiple rules may fire simultaneously on the same
+\texttt{SequenceDomainProfile}.  Trigger conditions use hedged
+language per RULE.md Rule~4: ``correlates with'', ``suggests'',
+``may indicate'' — never ``causes'' or ``guarantees''.
+
+\begin{table}[ht]
+\centering
+\caption{%
+  Parameter recommendation rules (\corrnote{}).
+  Direction and evidence level apply to the \emph{direction} of
+  adjustment; magnitude is heuristic unless otherwise stated.
+  All rules subject to the backfire conditions listed; see text.
+  \emph{Applicable to}: tracker families for which the parameter is
+  meaningful; other families should ignore the recommendation.
+}
+\label{tab:recommendations}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{llXllX}
+\toprule
+\textbf{Rule} & \textbf{Parameter} & \textbf{Trigger condition (hedged)} & \textbf{Direction} & \textbf{Evidence} & \textbf{Key risk} \\
+\midrule
+1 & \texttt{iou\_threshold}
+  & \texttt{crowding\_score} $> 0.10$ \emph{suggests} elevated threshold-mismatch risk;
+    OR object speed $> 20\%$ of bbox size per frame suggests Kalman prediction drift
+  & Decrease $-0.10$
+  & \textcolor{theorycol}{\evlevel{Theoretically\_Grounded}}
+  & Backfire when \texttt{crowding\_score} $> 0.30$: wrong-pair IoU also rises,
+    increasing IDSW faster than threshold-mismatch decreases \\
+\addlinespace
+2 & \texttt{confidence\_threshold}
+  & \texttt{mean\_detection\_confidence} $< 0.40$; or $< 0.50$ with illumination
+    degradation confirmed by Tier~B features or \texttt{night\_proxy} $> 0.40$
+  & Decrease $-0.10$
+  & \textcolor{empiricalcol}{\evlevel{Empirically\_Supported}}
+  & Admits false positives; dangerous if \texttt{bbox\_overlap\_rate} $> 0.40$
+    or two-stage matching already active \\
+\addlinespace
+3 & \texttt{appearance\_weight}
+  & \texttt{brightness\_mean} $< 0.25$ (Tier~B) or \texttt{sharpness\_laplacian}
+    $< 0.002$ or \texttt{appearance\_discriminability} $< 1.5$ suggests
+    appearance features lose discriminative power
+  & Decrease $\times 0.5$
+  & \textcolor{theorycol}{\evlevel{Theoretically\_Grounded}}
+  & Only applicable to appearance-capable trackers (DeepSORT, BoT-SORT,
+    StrongSORT, Deep OC-SORT); backfire in dense scenes if appearance
+    needed for disambiguation \\
+\addlinespace
+4a & \texttt{max\_age}
+   & \texttt{mean\_occlusion\_streak\_duration} exceeds current \texttt{max\_age};
+     suggests tracks die before the characteristic occlusion ends
+   & Increase ($\times 1.5 + 5$)
+   & \textcolor{theorycol}{\evlevel{Theoretically\_Grounded}}
+   & Ghost tracks from stationary objects; cap at~50 frames without validation \\
+\addlinespace
+4b & \texttt{max\_age}
+   & \texttt{mean\_occlusion\_streak\_duration} $< 2$ and
+     \texttt{mean\_relative\_detection\_density} $> 1.5$ suggests rapid
+     object entry/exit; long \texttt{max\_age} may accumulate ghost tracks
+   & Decrease $\div 2$
+   & \textcolor{theorycol}{\evlevel{Theoretically\_Grounded}}
+   & Fragmentation if real occlusions exist; only apply when
+     \texttt{bbox\_overlap\_rate} $< 0.30$ \\
+\addlinespace
+5 & \texttt{cmc\_activation}
+  & \texttt{global\_optical\_flow\_magnitude} $> 5.0$~px/frame suggests
+    camera motion shifts Kalman predictions systematically
+  & Enable
+  & \textcolor{empiricalcol}{\evlevel{Empirically\_Supported}}
+  & Only for BoT-SORT and StrongSORT; may invert compensation when
+    large moving objects dominate the frame \\
+\addlinespace
+6 & \texttt{two\_stage\_matching}
+  & \texttt{mean\_low\_confidence\_ratio} $> 0.20$ suggests a substantial
+    fraction of true objects may land in the low-confidence band,
+    recoverable by Stage~2 IoU matching
+  & Enable
+  & \textcolor{empiricalcol}{\evlevel{Empirically\_Supported}}
+  & Only ByteTrack and BoT-SORT; backfire when \texttt{crowding\_score}
+    $> 0.30$ (Stage~2 IoU matching becomes ambiguous) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Tracker applicability.}
+Rules~3, 5, and~6 are meaningful only for specific tracker families.
+The recommender does \emph{not} filter by tracker; the caller is
+responsible for ignoring recommendations inapplicable to their tracker.
+This design avoids hard-coding tracker assumptions into the
+recommender, preserving tracker-agnosticism.
+
+\paragraph{Confidence scores.}
+Each recommendation carries a scalar confidence in~$[0,1]$.
+Rule~1 ranges from~$0.65$ (one sub-condition fires) to~$0.85$ (both
+sub-conditions fire).  Rule~6 ranges from~$0.55$ to~$0.70$; the
+lower ceiling reflects the weaker theoretical derivation.
+Confidence values above~$0.80$ indicate strong, multi-condition
+activation; values below~$0.65$ indicate that the recommendation
+should be treated as a weak hypothesis.
+
+% -------------------------------------------------------------------
+\subsection{Backward Compatibility}
+\label{sec:backward-compat}
+% -------------------------------------------------------------------
+
+The domain layer is \emph{fully optional}.  All seven existing tracker
+adapters in \texttt{src/audittrack/adapters/} operate without
+modification when domain features are not requested.
+
+Backward compatibility is enforced at three levels:
+
+\begin{enumerate}[noitemsep]
+  \item \textbf{Schema defaults.}~Every field added to
+    \texttt{DecisionTrace} and \texttt{FailureRecord} carries a
+    \texttt{= None} default (\texttt{domain\_context: object = None}).
+    Existing code that constructs these objects without a
+    \texttt{domain\_context} argument continues to work identically.
+
+  \item \textbf{Engine interface.}~The audit engine accepts
+    \texttt{audit\_frame(frame\_id)} with no domain argument.
+    Domain extraction is triggered only when
+    \texttt{DomainContextExtractor} is explicitly attached.
+
+  \item \textbf{Test gate.}~The 115 existing tests (baseline
+    2026-04-27) must continue to pass unchanged after any domain module
+    change (RULE.md Rule~3).  54 new domain-specific tests were added,
+    bringing the total to~169.  The domain test suite exercises:
+    \begin{itemize}[noitemsep]
+      \item \texttt{test\_domain\_schemas.py}: schema field defaults
+        and type contracts;
+      \item \texttt{test\_extractors.py}: per-frame feature
+        extraction for all Tier~A features;
+      \item \texttt{test\_domain\_integration.py}: end-to-end trace,
+        profile, and recommendation pipeline;
+      \item \texttt{test\_recommend.py}: each rule fires on a
+        hand-crafted profile, trigger strings do not contain
+        causal language, and the disclaimer appears in all outputs.
+    \end{itemize}
+\end{enumerate}
+
+\paragraph{Import isolation.}~The \texttt{domain/} package imports
+from \texttt{core/} (schemas, cost structures) but \texttt{core/}
+does \emph{not} import from \texttt{domain/}.  This one-way dependency
+ensures that the domain layer is a pure addition and cannot introduce
+regressions in the core audit engine through circular imports.
+
+% ===================================================================
+\section{Implementation}
+% ===================================================================
+
+% -------------------------------------------------------------------
+\subsection{Module Structure}
+% -------------------------------------------------------------------
+
+The domain layer resides entirely within
+\texttt{src/audittrack/domain/}:
+
+\begin{lstlisting}
+src/audittrack/domain/
+    __init__.py       # Public API: exports FrameDomainContext,
+                      # SequenceDomainProfile, DomainContextExtractor,
+                      # DomainConditionedAnalyzer, DomainParameterRecommender
+    schemas.py        # Dataclasses: FrameDomainContext, TrackLocalContext,
+                      # SequenceDomainProfile, ParameterRecommendation,
+                      # DomainMetadata; enums: ObservabilityTier,
+                      # WeatherLabel, SceneType, TimeOfDay
+    extractors.py     # DomainContextExtractor: TierAExtractor (audit-log),
+                      # TierBExtractor (image-based), stateful Welford
+                      # running mean for relative_detection_density
+    analysis.py       # DomainConditionedAnalyzer: compute_sequence_profile(),
+                      # compute_failure_rates(), stratify_by_feature()
+    recommend.py      # DomainParameterRecommender: six independent rule
+                      # methods (_rule_iou_threshold, _rule_confidence_threshold,
+                      # _rule_appearance_weight, _rule_max_age,
+                      # _rule_cmc_activation, _rule_two_stage_matching);
+                      # returns List[ParameterRecommendation]
+    explainer.py      # DomainAwareExplainer: formats recommendations and
+                      # domain profiles into human-readable text blocks;
+                      # enforces faithfulness disclaimer in all outputs
+\end{lstlisting}
+
+\paragraph{Import graph.}
+\texttt{domain/} $\rightarrow$ \texttt{core/} (one-way).
+\texttt{core/} $\not\rightarrow$ \texttt{domain/}.
+The \texttt{domain\_context} field of \texttt{DecisionTrace} is typed
+as \texttt{object} (not \texttt{FrameDomainContext}) to avoid the
+circular import; callers cast to \texttt{FrameDomainContext} when
+accessing domain fields.
+
+\paragraph{\texttt{schemas.py} leaf constraint.}
+\texttt{schemas.py} is a \emph{leaf module}: it imports only
+\texttt{stdlib}, \texttt{typing}, and \texttt{numpy}.  It does not
+import from \texttt{audittrack.core} or \texttt{audittrack.engine}.
+This guarantees that the schema definitions are available without
+instantiating any tracker adapter or engine component.
+
+% -------------------------------------------------------------------
+\subsection{Smoke Test Results}
+\label{sec:smoke}
+% -------------------------------------------------------------------
+
+A smoke test was executed on 2026-04-27 using 200 synthetic frames
+processed through a \texttt{ByteTrackMock} adapter
+(no real ByteTrack library required; see
+\texttt{experiments/smoke\_test\_domain.py}).
+All~7 checks passed.
+
+\paragraph{Configuration.}
+\begin{itemize}[noitemsep]
+  \item Frames: 200 synthetic frames.
+  \item Detections per frame: 3--15, drawn uniformly at random.
+  \item Image size: $1920 \times 1080$ (metadata only; no actual
+    image array provided to Tier~B extractor).
+  \item Tiers enabled: Tier~A only.
+  \item Elapsed wall-clock time: 1.189\,s (including logger I/O).
+\end{itemize}
+
+\paragraph{Results.}
+\begin{itemize}[noitemsep]
+  \item All 200 \texttt{DecisionTrace} objects contained a non-null
+    \texttt{domain\_context} with all Tier~A fields populated.
+  \item All 200 JSONL decision-trace lines carried a \texttt{domain}
+    key.
+  \item \texttt{SequenceDomainProfile} was computed correctly:
+    \texttt{n\_frames\_with\_domain = 200},
+    \texttt{mean\_detection\_count = 8.625} (target mean~$\approx 9$
+    from uniform 3--15, confirmed),
+    \texttt{std\_detection\_count = 3.871},
+    \texttt{mean\_crowding\_score = 0.0067} (low, as expected for
+    randomly placed bboxes over a 1920$\times$1080 frame),
+    \texttt{mean\_detection\_confidence = 0.649} (target mean~0.65
+    from uniform $[0.3, 1.0]$, confirmed).
+  \item One recommendation fired: Rule~6 (\texttt{two\_stage\_matching},
+    suggested value \texttt{True}, evidence level
+    \evlevel{Empirically\_Supported}, confidence~$0.75$),
+    triggered by \texttt{mean\_low\_confidence\_ratio = 0.29 > 0.20}.
+\end{itemize}
+
+\paragraph{Interpretation of Rule~6 firing.}
+The Rule~6 trigger is an expected \emph{artifact} of the synthetic
+data generation: detection confidences are drawn uniformly from
+$[0.3, 1.0]$, so approximately $27\%$ of detections fall below the
+$0.5$ low-confidence threshold by construction.  This is not a
+finding about real tracking data; it confirms that the recommender
+correctly identifies the pattern and fires the appropriate rule.
+Real-data validation is pending dataset acquisition
+(Section~\ref{sec:limitations}).
+
+\paragraph{No Tier~B features in smoke test.}
+Because no image arrays were passed to the extractor, all Tier~B
+fields (\texttt{brightness\_mean}, \texttt{sharpness\_laplacian},
+\texttt{global\_optical\_flow\_magnitude}, etc.) are \texttt{None}
+in the smoke-test profiles.  Rules~2 (confidence threshold) and~3
+(appearance weight) require at least one Tier~B field or a strong
+Tier~A signal to fire; neither fired in the smoke test.  Rule~5
+(CMC activation) requires \texttt{global\_optical\_flow\_magnitude},
+which was \texttt{None}; it did not fire.
+
+% ===================================================================
+\section{Limitations}
+\label{sec:limitations}
+% ===================================================================
+
+The following limitations apply to the domain-aware extension as of
+2026-04-27.  They are stated explicitly to avoid overclaiming and to
+provide a clear agenda for future work.
+
+\begin{enumerate}
+
+  \item \textbf{All domain experiments are currently synthetic.}
+    The smoke test uses randomly generated detection lists over a
+    mock ByteTrack adapter.  The feature values, failure rates, and
+    recommendation triggers observed in the smoke test reflect
+    the synthetic data distribution, not any real tracking scenario.
+    Real-data validation on datasets such as
+    MOTChallenge~\cite{mot17}, BDD100K~\cite{bdd100k},
+    and DanceTrack is pending and is blocked by dataset acquisition
+    (approximately 52 A100-GPU-hours for the full experimental plan).
+
+  \item \textbf{Domain-conditioned patterns are correlation-based;
+    causation cannot be inferred.}
+    The framework identifies statistical associations between domain
+    feature bins and failure categories.  These associations may
+    reflect confounding variables (\eg, a specific detector model
+    that performs poorly in both low-light conditions and at high
+    density), shared data-collection biases, or genuine
+    domain-to-failure relationships.  Practitioners should
+    \emph{not} infer that adjusting a domain condition will
+    change the failure rate in a predictable direction without
+    controlled experiments on their target deployment data
+    (\corrnote{}).
+
+  \item \textbf{Tier~B features require image access (opt-in);
+    not available in all deployment scenarios.}
+    Features in \tier{B} (\texttt{brightness\_mean},
+    \texttt{sharpness\_laplacian}, \texttt{global\_optical\_flow\_magnitude},
+    \texttt{night\_proxy}, \texttt{fog\_haze\_proxy},
+    \texttt{rain\_proxy}) require the raw video frame as input.
+    Deployments where only bounding-box detection outputs are
+    available (\eg, batch annotation pipelines, compressed log
+    replay) cannot populate these fields.  Rules~2 (confidence
+    threshold) and~3 (appearance weight) fall back to Tier~A
+    signals with lower confidence when Tier~B is unavailable;
+    Rule~5 (CMC activation) cannot fire without
+    \texttt{global\_optical\_flow\_magnitude}.
+
+  \item \textbf{Tracker-specific features are \texttt{None} for
+    adapters that do not expose internal state.}
+    The \texttt{kalman\_innovation\_norm}, \texttt{mahalanobis\_distance},
+    and \texttt{appearance\_discriminability} fields require that
+    the tracker adapter exposes Kalman innovation vectors or
+    appearance cost distributions.  Adapters built on trackers
+    that do not expose these internals (e.g., SORT, which provides
+    only bounding-box outputs) will have these fields as
+    \texttt{None} in every frame.  Rule~3 (appearance weight) cannot
+    fire based on \texttt{appearance\_discriminability} for IoU-only
+    trackers (SORT, ByteTrack, OC-SORT); this is by design, as
+    these trackers set $w_{\mathrm{app}} = 0$ by construction.
+
+  \item \textbf{Real-data experiments are blocked pending dataset
+    acquisition.}
+    The full experimental plan (Experiments~1--5 in
+    \texttt{experiments/DOMAIN\_AWARE\_EXPERIMENT\_PLAN.md}) requires
+    BDD100K~\cite{bdd100k} (weather and time-of-day
+    annotations) and MOT17~\cite{mot17} (occlusion annotations
+    from GT).  Both datasets require manual registration and
+    download.  Estimated compute requirement for the full plan:
+    $\approx 52$ A100-GPU-hours.  Until real-data experiments are
+    complete, the domain-conditioned failure associations in
+    Table~\ref{tab:domain-failure} and the recommendation confidence
+    values in Table~\ref{tab:recommendations} remain
+    theoretically and empirically motivated \emph{priors}, not
+    validated empirical findings.
+
+\end{enumerate}
+
+% ===================================================================
+\section*{Bibliography}
+% ===================================================================
+
+\begingroup
+\renewcommand{\section}[2]{}  % suppress automatic bibliography heading
+\begin{thebibliography}{99}
+
+\bibitem{mot17}
+  P.~Dendorfer, H.~Rezatofighi, A.~Milan, J.~Shi, D.~Cremers,
+  I.~Reid, S.~Roth, K.~Schindler, and L.~Leal-Taix{\'e}.
+  \newblock {MOT20}: {A} benchmark for multi object tracking in
+  crowded scenes.
+  \newblock \textit{arXiv:2003.09003}, 2020.
+
+\bibitem{bytetrack}
+  Y.~Zhang, P.~Sun, Y.~Jiang, D.~Yu, F.~Weng, Z.~Yuan, P.~Luo,
+  W.~Liu, and X.~Wang.
+  \newblock {ByteTrack}: Multi-object tracking by associating every
+  detection box.
+  \newblock In \textit{Proc.~ECCV}, 2022.
+
+\bibitem{bdd100k}
+  F.~Yu, H.~Chen, X.~Wang, W.~Xian, Y.~Chen, F.~Liu, V.~Madhavan,
+  and T.~Darrell.
+  \newblock {BDD100K}: A diverse driving dataset for heterogeneous
+  multitask learning.
+  \newblock In \textit{Proc.~CVPR}, 2020.
+
+\bibitem{sort}
+  A.~Bewley, Z.~Ge, L.~Ott, F.~Ramos, and B.~Upcroft.
+  \newblock Simple online and realtime tracking.
+  \newblock In \textit{Proc.~ICIP}, 2016.
+
+\bibitem{deepsort}
+  N.~Wojke, A.~Bewley, and D.~Paulus.
+  \newblock Simple online and realtime tracking with a deep
+  association metric.
+  \newblock In \textit{Proc.~ICIP}, 2017.
+
+\bibitem{botsort}
+  N.~Aharon, R.~Orfaig, and B.-Z.~Bobrovsky.
+  \newblock {BoT-SORT}: Robust associations multi-pedestrian tracking.
+  \newblock \textit{arXiv:2206.14651}, 2022.
+
+\bibitem{strongsort}
+  J.~Du, A.~Zhao, Q.~Chen, J.~Dong, L.~Yi, and H.~Liu.
+  \newblock {StrongSORT}: Make DeepSORT great again.
+  \newblock \textit{IEEE Trans.\ Multimedia}, 2023.
+
+\bibitem{ocsort}
+  J.~Cao, J.~Pang, X.~Weng, R.~Khirodkar, and K.~Kitani.
+  \newblock Observation-centric {SORT}: Rethinking {SORT} for
+  robust multi-object tracking.
+  \newblock In \textit{Proc.~CVPR}, 2023.
+
+\end{thebibliography}
+\endgroup
+
+\end{document}

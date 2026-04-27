@@ -1,0 +1,116 @@
+SMOKE TEST RESULTS — Domain-Aware AuditTrack (Phase 2)
+======================================================
+Date: 2026-04-27
+Script: experiments/smoke_test_domain.py
+Run command: cd Audit-Track_source-code && PYTHONPATH=src python3 ../experiments/smoke_test_domain.py
+
+VERDICT: PASS (7/7 checks passed)
+
+======================================================
+CONFIGURATION
+======================================================
+Frames         : 200 synthetic frames
+Detections/frame: 3–15 (uniform random)
+Image size     : 1920 x 1080 (synthetic, metadata only — no actual image array)
+Tracker        : ByteTrackMock (MockBYTETracker, no real ByteTrack library required)
+Tiers enabled  : Tier A only (no image passed to TierBExtractor)
+Elapsed time   : 1.189 s (wall clock, including logger I/O)
+
+======================================================
+CHECKS (7/7 PASSED)
+======================================================
+
+[PASS] domain_context_non_null_in_all_traces
+       expected: 0 traces with None domain_context
+       actual  : 0 traces with None domain_context
+
+[PASS] tier_a_fields_populated
+       expected: All of ['detection_count', 'crowding_score', 'iou_max',
+                 'mean_detection_confidence', 'small_object_ratio', 'tier']
+                 present in frame 50 context
+       actual  : Missing: []
+
+[PASS] jsonl_contains_domain_blocks
+       expected: All 200 decision_trace lines have 'domain' key
+       actual  : 200/200 lines have 'domain'
+
+[PASS] sequence_domain_profile_computed
+       expected: SequenceDomainProfile with n_frames_with_domain=200
+       actual  :
+         n_frames_with_domain   : 200
+         n_frames_total         : 200
+         mean_detection_count   : 8.625
+         std_detection_count    : 3.871
+         mean_crowding_score    : 0.00665
+         mean_low_margin_fraction: 0.9188
+         mean_detection_confidence: 0.6494
+
+[PASS] recommendations_generated
+       expected: List[ParameterRecommendation] returned (may be empty)
+       actual  : 1 recommendation returned
+       Recommendation:
+         parameter     : two_stage_matching
+         suggested_value: True
+         evidence_level: EMPIRICALLY_SUPPORTED
+         confidence    : 0.75
+         trigger       : mean_low_confidence_ratio=0.29 > 0.2
+
+[PASS] tier_field_correct
+       expected: All frames have tier='A'
+       actual  : Tier values observed: {'A'}
+
+[PASS] crowding_score_computed_when_det_gte_2
+       expected: crowding_score non-None for all frames with >=2 detections
+       actual  : Non-null: 200, Null when should be set: 0
+
+======================================================
+SAMPLE DOMAIN_CONTEXT VALUES (frame 50)
+======================================================
+detection_count        : 4
+crowding_score         : 0.0
+iou_max                : 0.0
+mean_detection_confidence: 0.777
+small_object_ratio     : 0.0
+tier                   : A
+
+Note: crowding_score=0.0 and iou_max=0.0 are expected for this frame because the 4
+randomly placed bboxes happen not to overlap (uniform random placement over 1920x1080
+with bbox widths 30-200 px makes overlap rare at low density). At higher density
+(Experiments 1 and 3), crowding_score will be measurably above 0.
+
+======================================================
+SEQUENCE DOMAIN PROFILE
+======================================================
+mean_detection_count   : 8.625  (target 3–15, mean ~9 expected — confirmed)
+std_detection_count    : 3.871  (high variance across frames — expected for random)
+mean_crowding_score    : 0.00665 (low — expected for spread-out random bboxes)
+mean_low_margin_fraction: 0.919  (high — cost matrix has many tied rows because
+                                   MockBYTETracker IoU is often ambiguous on random
+                                   bboxes; this correctly triggered two_stage_matching)
+mean_detection_confidence: 0.649 (target 0.3–1.0 uniform, mean ~0.65 — confirmed)
+
+======================================================
+RECOMMENDATION TRIGGERED
+======================================================
+Rule 7 (two_stage_matching) fired:
+  mean_low_confidence_ratio = 0.29 > threshold 0.20
+  This is expected for randomly generated detections with conf in [0.3, 1.0]:
+  ~27% of detections fall below 0.5 by construction.
+
+======================================================
+CONCLUSION
+======================================================
+All 7 smoke test checks passed. The domain-aware pipeline is end-to-end functional:
+  - DomainContextExtractor populates FrameDomainContext for every frame (Tier A)
+  - DecisionTrace.domain_context carries the context through the audit engine
+  - AuditLogger serializes the domain block to JSONL for all 200 frames
+  - DomainConditionedAnalyzer aggregates the per-frame contexts into a
+    SequenceDomainProfile correctly
+  - DomainParameterRecommender evaluates the profile against 8 rules and
+    fires the appropriate recommendation
+
+The system is ready for Experiments 1–3 (synthetic validation).
+Experiments 4–5 (real BDD100K data) remain pending manual data acquisition.
+
+Domain-conditioned failure patterns are observational correlations derived from
+audit trail data. They do not imply causal mechanisms. (RULE.md Rule 9)

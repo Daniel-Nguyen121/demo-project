@@ -74,3 +74,37 @@ class TestFailureAttributor:
         assert result.dataset == "MOT17"
         assert result.sequence == "MOT17-02"
         assert result.confidence > 0
+
+    def test_domain_context_propagates_to_failure_record(self, attributor):
+        """domain_context passed to classify_error must appear in the returned FailureRecord.
+
+        Fix for MAJOR-8: FailureRecord.domain_context was never populated because
+        classify_error did not accept domain_context as a parameter. After the fix,
+        domain_context is propagated so DomainAwareExplainer.explain_failure_with_domain()
+        can access domain features at the time of each failure event.
+        """
+        from audittrack.domain.schemas import FrameDomainContext
+
+        error = {"frame_id": 5, "error_type": "IDSW", "track_id": 1, "gt_id": 2}
+        gt = {"bbox": (100, 100, 200, 200), "visibility": 1.0}
+        dets = []
+
+        # Create a synthetic domain context snapshot
+        dc = FrameDomainContext(frame_id=5, detection_count=10, crowding_score=0.25)
+
+        result = attributor.classify_error(error, gt, dets, domain_context=dc)
+
+        # domain_context must be propagated to the FailureRecord
+        assert result.domain_context is dc
+        assert result.domain_context.detection_count == 10
+        assert result.domain_context.crowding_score == pytest.approx(0.25)
+
+    def test_domain_context_defaults_to_none(self, attributor):
+        """classify_error without domain_context produces FailureRecord with None domain_context."""
+        error = {"frame_id": 1, "error_type": "FP", "track_id": 1,
+                 "gt_id": -1, "track_bbox": (100, 100, 200, 200)}
+        gt = {"gt_bboxes": [(500, 500, 600, 600)]}
+        dets = []
+
+        result = attributor.classify_error(error, gt, dets)
+        assert result.domain_context is None

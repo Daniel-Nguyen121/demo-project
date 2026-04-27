@@ -187,6 +187,14 @@ class AuditLogger:
             "total_tracker_ms": trace.total_tracker_ms,
         }
 
+        # Domain context block (duck-typed, no import from domain/)
+        dc = getattr(trace, "domain_context", None)
+        if dc is not None and self.log_level in (LogLevel.FULL, LogLevel.COMPACT):
+            try:
+                record["domain"] = self._serialize_domain_context(dc)
+            except Exception:
+                record["domain"] = {"error": "serialization_failed"}
+
         self._write(record)
         self._frame_count += 1
 
@@ -274,6 +282,58 @@ class AuditLogger:
                 "deaths": len(trace.deaths),
                 "confirmations": len(trace.confirmations),
             }
+
+    @staticmethod
+    def _serialize_domain_context(dc: Any) -> Dict[str, Any]:
+        """
+        Serialize a domain context object (FrameDomainContext or similar) to a dict.
+
+        Uses duck typing — no import from domain/ subpackage.
+        Handles nested objects (e.g., TrackLocalContext list, DomainMetadata)
+        by recursively calling vars() on dataclass-like objects.
+        Enums are serialized via their .value attribute.
+        Lists of dataclass-like objects are serialized element-wise.
+        """
+        def _to_json_safe(v: Any) -> Any:
+            if v is None:
+                return None
+            if isinstance(v, (int, float, str, bool)):
+                return v
+            if isinstance(v, np.ndarray):
+                return v.tolist()
+            if isinstance(v, (np.integer,)):
+                return int(v)
+            if isinstance(v, (np.floating,)):
+                return float(v)
+            # Enum: serialize as value
+            if hasattr(v, "value") and hasattr(v, "__class__") and hasattr(v.__class__, "__mro__"):
+                # Check if it's an Enum-like object
+                if any(c.__name__ == "Enum" for c in v.__class__.__mro__):
+                    return v.value
+            # Dataclass-like: has __dataclass_fields__ or supports vars()
+            if hasattr(v, "__dataclass_fields__") or hasattr(v, "__dict__"):
+                try:
+                    return {
+                        k2: _to_json_safe(v2)
+                        for k2, v2 in vars(v).items()
+                        if not k2.startswith("_")
+                    }
+                except TypeError:
+                    return str(v)
+            # List or tuple: recurse
+            if isinstance(v, (list, tuple)):
+                return [_to_json_safe(item) for item in v]
+            # Fallback: convert to string to avoid serialization failure
+            return str(v)
+
+        try:
+            return {
+                k: _to_json_safe(v)
+                for k, v in vars(dc).items()
+                if not k.startswith("_")
+            }
+        except TypeError:
+            return {"error": "serialization_failed"}
 
     def _write(self, record: Dict) -> None:
         """Write a single JSON line."""
