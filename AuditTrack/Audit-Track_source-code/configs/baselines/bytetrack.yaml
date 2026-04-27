@@ -1,0 +1,9 @@
+# ByteTrack baseline configuration
+# Source: Zhang et al., ECCV 2022 (ifzhang/ByteTrack)
+# Cost components: {iou} (per stage)
+# Assignment stages: 2 (high-confidence + low-confidence)
+
+# Hyperparameters (official defaults for MOT17)
+track_thresh: 0.5
+track_buffer: 30
+match_thresh: 0.8

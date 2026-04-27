@@ -1,0 +1,19 @@
+# AuditTrack — Audit Logger Configuration
+
+audit:
+  log_level: "full"         # full | compact | summary | off
+  log_format: "jsonl"       # jsonl
+  log_dir: "./outputs/audit_logs/"
+  top_k: 3                  # candidates per track in compact mode
+  margin_threshold: 0.1     # below this = "ambiguous" decision
+  failure_attribution: true
+  cross_tracker: false
+
+# Failure attribution thresholds
+failure:
+  iou_threshold: 0.5
+  appearance_ambiguity_threshold: 0.1
+  occlusion_visibility_threshold: 0.3
+  margin_threshold: 0.05
+  innovation_multiplier: 3.0
+  boundary_margin_px: 20

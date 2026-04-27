@@ -1,0 +1,22 @@
+# AuditTrack — Base Weights for Cost Component Decomposition
+# See: method/weighting/WEIGHTING_FORMULAS.md
+
+base_weights:
+  iou: 0.50
+  appearance: 0.35
+  confidence: 0.15
+
+# Default weight assigned to new/unknown cost components
+default_new_component_weight: 0.10
+
+# Per-tracker effective weights (computed automatically via masking + renormalization)
+# Listed here for reference only — do NOT modify these manually.
+#
+# Tracker          | S_T              | Z_T  | w_iou^T | w_app^T
+# SORT             | {iou}            | 0.50 | 1.000   | --
+# DeepSORT         | {iou, app}       | 0.85 | 0.588   | 0.412
+# OC-SORT          | {iou}            | 0.50 | 1.000   | --
+# ByteTrack        | {iou}            | 0.50 | 1.000   | --
+# BoT-SORT         | {iou, app}       | 0.85 | 0.588   | 0.412
+# StrongSORT       | {iou, app}       | 0.85 | 0.588   | 0.412
+# Deep OC-SORT     | {iou, app}       | 0.85 | 0.588   | 0.412

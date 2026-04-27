@@ -1,0 +1,133 @@
+% ============================================================================
+% 2. RELATED WORK
+% ============================================================================
+\section{Related Work}
+\label{sec:related}
+
+We organize related work along five axes that frame \ours{}'s contribution: the tracking pipeline whose decisions we explain (Sec.~\ref{sec:rw_mot}), the XAI methods that \emph{could} explain them (Sec.~\ref{sec:rw_xai}), the edge constraints under which explanations must operate (Sec.~\ref{sec:rw_edge}), the failure analysis tools that motivated our taxonomy (Sec.~\ref{sec:rw_failure}), and the positioning of \ours{} relative to the identified gaps (Sec.~\ref{sec:rw_positioning}).
+
+% ---- 2.1 Generalization and Robustness in MOT ----
+\subsection{Generalization and Robustness in Multi-Object Tracking}
+\label{sec:rw_mot}
+
+The tracking-by-detection paradigm, established by SORT~\cite{bewley2016sort} with IoU matching and Kalman filtering, has evolved through a series of architecturally similar but increasingly capable trackers.
+DeepSORT~\cite{wojke2017deepsort} introduced deep appearance features with a multi-component cost ($\lambda \cdot \text{motion} + (1{-}\lambda) \cdot \text{appearance}$) gated by Mahalanobis distance.
+ByteTrack~\cite{zhang2022bytetrack} proposed two-stage association that recovers low-confidence detections through IoU-only matching, while OC-SORT~\cite{cao2023ocsort} corrected Kalman filter drift during occlusion via observation-centric re-updating and velocity consistency gating.
+BoT-SORT~\cite{aharon2022botsort} fused IoU, appearance, and camera motion compensation into a multi-cue cost, and StrongSORT~\cite{du2023strongsort} linked detector confidence to Kalman filter noise through NSA filtering.
+Most recently, Hybrid-SORT~\cite{yang2024hybridsort} introduced adaptive weighting across IoU, appearance, and weak cues such as height and confidence.
+A common thread unites this entire family: every tracker computes a multi-component cost internally, feeds it to the Hungarian solver, and \emph{discards the per-term values}.
+No tracker retains the cost decomposition that drove each assignment.
+
+Recent generalization methods push trackers beyond single-domain training.
+GeneralTrack~\cite{qin2024generaltrack} adapts association cue weighting per scenario to train a single model across five benchmarks.
+MASA~\cite{li2024masa} learns universal matching from SAM for zero-shot tracking association.
+IP-MOT~\cite{luo2024ipmot} leverages vision-language prompts for cross-domain association, while UniTrack~\cite{wang2021unitrack} demonstrates that a single appearance model can serve five tracking tasks.
+Domain adaptation methods---DAUMOT~\cite{xu2023daumot} via pseudo-labeling with adversarial alignment, SIA\_Track~\cite{chiu2022siatrack} via model soups for synthetic-to-real transfer---further extend cross-domain capability.
+Challenging benchmarks such as SportsMOT~\cite{cui2023sportsmot} and LTrack~\cite{wang2024ltrack} expose failure modes under fast non-linear motion and low-light degradation.
+However, DomainBed~\cite{gulrajani2021domainbed} demonstrated that domain generalization algorithms do not clearly outperform ERM under fair comparison for classification, raising methodological questions about the robustness of cross-domain tracking claims that have not yet been addressed with equally rigorous evaluation.
+
+Despite remarkable progress in tracking accuracy and generalization, a fundamental limitation persists: when a robust tracker encounters an unseen domain and performance degrades, the practitioner has no principled way to determine whether the failure originates in detection, association, or motion prediction.
+Generalization methods improve aggregate metrics but provide no per-decision failure diagnosis.
+This diagnostic gap motivates examining whether explainable AI methods can address the opacity of association decisions.
+
+% ---- 2.2 Explainability and Interpretability for Visual Tracking ----
+\subsection{Explainability and Interpretability for Visual Tracking}
+\label{sec:rw_xai}
+
+Post-hoc spatial methods represent the most widely adopted class of XAI tools.
+Grad-CAM~\cite{selvaraju2017gradcam} produces gradient-weighted spatial heatmaps that explain \emph{where} a detector attends but cannot explain \emph{why} detection~$j$ was matched to track~$i$.
+SHAP~\cite{lundberg2017shap} provides game-theoretic feature attribution with strong axiomatic guarantees, yet is designed for scalar predictions and is computationally infeasible for structured decisions like bipartite matching.
+LIME~\cite{ribeiro2016lime} fits perturbation-based local linear approximations, but the Hungarian algorithm's combinatorial, non-differentiable nature renders perturbation-based explanation fundamentally unreliable for association decisions.
+All three methods explain the perception layer (detection) but not the association layer (matching).
+
+Concept-based methods offer a closer philosophical alignment.
+Concept Bottleneck Models (CBMs)~\cite{koh2020concept} achieve structural faithfulness by design: human-interpretable concepts \emph{are} the intermediate representation, so the explanation is the computation itself.
+This is the key philosophical precedent for \ours{}.
+However, CBMs target classification and require concept annotations at training time.
+TCAV~\cite{kim2018tcav} quantifies concept sensitivity via activation vectors with statistical testing, while CRAFT~\cite{fel2023craft} discovers concepts recursively via NMF with Sobol indices.
+Neither can handle the relational, combinatorial structure of bipartite matching in MOT.
+
+Transformer-specific methods explain feature computation rather than matching logic.
+Chefer et al.~\cite{chefer2021vit,chefer2021detr} proposed relevance propagation for Vision Transformers and extended it to DETR's encoder-decoder architecture---the closest existing work to explaining detection within a tracking pipeline.
+Attention Rollout~\cite{abnar2020attention} approximates information flow through transformer layers.
+These methods reveal how a detector \emph{represents} an object but not why two representations were \emph{associated}.
+Moreover, they are architecture-specific and inapplicable to the SORT-family's non-transformer association modules.
+
+The faithfulness of post-hoc explanations remains contested.
+Adebayo et al.~\cite{adebayo2018sanity} demonstrated that Guided Backprop and Guided Grad-CAM fail basic diagnostic sanity checks---their saliency maps are insensitive to model weight randomization.
+The F-Fidelity framework~\cite{karimi2024ffidelity} exposes fragilities in existing faithfulness metrics, and a recent ViT XAI survey~\cite{kashefi2024vitxai} finds minimal correlation among faithfulness criteria even for classification.
+All evaluation frameworks target classification saliency; none addresses association explanations.
+
+The most directly relevant prior work is ClarityTrack~\cite{claritytrack2025}, which provides environment-specific cost matching with rule-based hierarchical association, switching matching parameters per scene type.
+ClarityTrack provides environment-level transparency but \emph{not} per-assignment cost decomposition---a difference of three orders of magnitude in granularity---and includes no faithfulness evaluation.
+
+No existing XAI method provides structurally faithful explanations of association decisions in tracking-by-detection systems.
+Post-hoc methods explain the detector but not the matcher; attention methods require transformer architectures; concept methods target classification.
+\ours{}'s cost decomposition parallels CBMs~\cite{koh2020concept}---the explanation \emph{is} the computation---but for bipartite matching rather than classification, without concept annotations, and with quantitative faithfulness evaluation.
+
+% ---- 2.3 Edge-Deployable MOT ----
+\subsection{Edge-Deployable Multi-Object Tracking}
+\label{sec:rw_edge}
+
+Lightweight architectures address the compute constraints of edge deployment.
+LightTrack~\cite{yan2021lighttrack} applied NAS to discover a tracker 12$\times$ faster on mobile with 13$\times$ fewer parameters, though targeting single-object tracking.
+MobileTrack~\cite{mobiletrack2024} achieves 33+ FPS on Jetson TX2 for SOT.
+For MOT, FairMOT~\cite{zhang2021fairmot} proposed joint detection and ReID in a single forward pass, and MobileNet-JDE~\cite{mobilenetjde2022} adapted JDE for embedded devices at 13~FPS.
+Channel pruning via DepGraph~\cite{depgraph2024pruning} achieves 70\% parameter reduction for JDE networks on Orin Nano.
+EMO~\cite{emo2023edge} applies edge-specific heuristics---window management, similarity caching, adaptive frame skipping---to reduce MOT computation on heterogeneous edge hardware.
+
+Deployment frameworks and systematic benchmarking complement architectural optimization.
+NVIDIA DeepStream SDK~\cite{nvidia2024deepstream} provides industrial multi-stream edge MOT with NvSORT and NvDeepSORT, optimized for throughput on Jetson platforms, but its proprietary trackers do not support custom audit logging.
+INT8 benchmarking of YOLOv8 on Jetson~\cite{yolov8jetson2025} shows 2$\times$ speedup with 1--3\% detection mAP drop.
+Multi-device benchmarks~\cite{han2024multidevice} confirm Jetson Orin Nano as consistently the fastest edge platform for detection.
+Energy efficiency studies~\cite{energyreview2026} show YOLOv8 is 2--3$\times$ more energy-efficient than RT-DETR, while thermal throttling reduces sustained FPS by 10--20\%---a finding that motivates \ours{}'s sustained (not burst) FPS reporting protocol.
+
+Edge MOT literature optimizes for throughput and memory, but no work addresses the auditability of decisions made by edge-deployed trackers.
+A tracker operating in a safety-critical edge scenario---autonomous driving, infrastructure monitoring---cannot be a black box.
+\ours{} achieves $>$25~FPS sustained on Jetson Orin Nano with compact audit logging at $<$1ms overhead per frame, demonstrating that auditability and real-time performance are compatible.
+
+% ---- 2.4 Failure Analysis and Operational Monitoring ----
+\subsection{Failure Analysis and Operational Monitoring}
+\label{sec:rw_failure}
+
+Detection error decomposition provides the methodological precedent for \ours{}.
+TIDE~\cite{bolya2020tide} decomposes aggregate mAP loss into six additive categories---classification, localization, both, duplicate, background, and missed---enabling targeted detector improvement.
+Stochastic detection analysis~\cite{manhardt2019stochastic} links detection uncertainty to failure modes in 6D pose estimation.
+Both operate on single-frame outputs and have no notion of temporal association.
+
+Tracking evaluation tools decompose performance at the metric level.
+HOTA~\cite{luiten2021hota} factorizes tracking quality into DetA $\times$ AssA, separating detection from association accuracy---but this decomposition is aggregate, not per-decision.
+TrackEval~\cite{luiten2020trackeval} standardizes evaluation and counts ID switches and fragmentations per sequence without classifying them by cause.
+The MOTChallenge analysis~\cite{dendorfer2021motchallenge} identifies occlusion, density, and camera motion as dominant failure drivers across 100+ submissions, but at per-sequence granularity.
+
+Automated slice discovery addresses failure grouping in classification.
+Domino~\cite{eyuboglu2023domino} discovers coherent error clusters via CLIP embeddings, while Slice Discovery~\cite{eyuboglu2022slicediscovery} formalizes the problem as hypothesis testing for underperforming subgroups.
+Both identify \emph{where} errors concentrate but not \emph{why} they occur, and neither extends to temporal association.
+
+MLOps monitoring tools operate at distribution level.
+WhyLogs~\cite{whylogs2021} provides lightweight statistical profiling (${\sim}$1ms/batch), and Evidently AI~\cite{evidently2022} offers structured test suites for production drift detection.
+Model Assertions~\cite{kang2020assertions} define runtime predicates for video analytics (e.g., ``a car should not teleport 500 pixels''), providing binary pass/fail verdicts without root-cause diagnosis.
+Miller~\cite{miller2019explanation} argues from social science that good explanations are contrastive (``why P rather than Q?'')---a principle directly implemented by \ours{}'s decision margin and second-best candidate logging.
+
+No existing tool provides per-decision failure attribution for tracking association.
+TIDE decomposes detection errors; HOTA decomposes aggregate metrics.
+Neither tells the practitioner \emph{why} a specific ID switch occurred.
+\ours{} addresses this gap with an 11-category association failure taxonomy---4~ID-switch causes, 4~track-loss causes, and 3~false-positive causes---grounded in the per-decision cost decomposition that forms its audit trail, extending TIDE's decomposition philosophy from detection to association.
+
+% ---- 2.5 Positioning of AuditTrack ----
+\subsection{Positioning of \ours{}}
+\label{sec:rw_positioning}
+
+\ours{} builds on standard, well-established components: YOLOv11~\cite{ultralytics2024yolov11} for detection, a constant-velocity Kalman filter~\cite{kalman1960new} for motion prediction, ByteTrack~\cite{zhang2022bytetrack} two-stage association with Hungarian assignment~\cite{kuhn1955hungarian}, and TensorRT~\cite{nvidia2024tensorrt} for edge deployment.
+None of these components is claimed as a contribution.
+
+What \ours{} adds is fourfold.
+First, a \emph{per-decision cost decomposition} that retains the IoU, appearance, and confidence terms for every candidate pair---the information that every SORT-family tracker computes but discards.
+Because the decomposed costs are the actual inputs to the Hungarian solver, faithfulness is guaranteed by construction, paralleling the structural faithfulness of Concept Bottleneck Models~\cite{koh2020concept} but for bipartite matching rather than classification.
+Second, an \emph{11-category failure attribution taxonomy} that extends TIDE's~\cite{bolya2020tide} error decomposition from detection to tracking association, classifying each error by root cause using audit trail evidence.
+Third, \emph{quantitative XAI evaluation} via ablation rate, ranking AUC, consistency, and completeness metrics---the first faithfulness evaluation framework for MOT association explanations.
+Fourth, \emph{edge deployment with auditability}: compact audit logging at $<$1ms overhead on Jetson Orin Nano, demonstrating that transparency and real-time performance are not mutually exclusive.
+
+\ours{} does not claim a novel tracking algorithm, state-of-the-art accuracy, or domain adaptation capability.
+Its contribution is making the implicit cost structure of SORT-family trackers explicit and evaluable---a systems and evaluation contribution that is orthogonal to, and compatible with, advances in tracking algorithms.
+Table~\ref{tab:positioning} summarizes the positioning relative to prior work.

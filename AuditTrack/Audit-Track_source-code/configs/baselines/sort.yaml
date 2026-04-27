@@ -1,0 +1,9 @@
+# SORT baseline configuration
+# Source: Bewley et al., ICIP 2016 (abewley/sort)
+# Cost components: {iou}
+# Assignment stages: 1
+
+# Hyperparameters (official defaults)
+iou_threshold: 0.3
+max_age: 1
+min_hits: 3

@@ -1,0 +1,12 @@
+# OC-SORT baseline configuration
+# Source: Cao et al., CVPR 2023 (noahcao/OC_SORT)
+# Cost components: {iou} (momentum embedded in bbox prediction)
+# Assignment stages: 1
+
+# Hyperparameters (official defaults for MOT17)
+det_thresh: 0.6
+max_age: 30
+min_hits: 3
+iou_threshold: 0.3
+delta_t: 3
+inertia: 0.2

@@ -1,0 +1,57 @@
+# Cross-Tracker Experiment Configuration
+# Runs all 7 SORT-family trackers on MOT17 sequences and compares failure profiles.
+
+experiment_name: cross_tracker_audit
+description: >
+  Full cross-tracker comparison on MOT17 train sequences.
+  All trackers use identical cached YOLOX-X detections.
+  Appearance-using trackers share BoT ReID features.
+
+# Output settings
+output_dir: outputs/experiments
+log_level: compact  # full | compact | summary
+
+# Detection and feature sources
+detection_root: data/detections/MOT17
+features_root: data/features/MOT17
+
+# Sequences to evaluate
+sequences:
+  - name: MOT17-02
+    detection_file: data/detections/MOT17/MOT17-02/det.txt
+    features_file: data/features/MOT17/MOT17-02/features.npy
+  - name: MOT17-04
+    detection_file: data/detections/MOT17/MOT17-04/det.txt
+    features_file: data/features/MOT17/MOT17-04/features.npy
+  - name: MOT17-05
+    detection_file: data/detections/MOT17/MOT17-05/det.txt
+    features_file: data/features/MOT17/MOT17-05/features.npy
+  - name: MOT17-09
+    detection_file: data/detections/MOT17/MOT17-09/det.txt
+    features_file: data/features/MOT17/MOT17-09/features.npy
+  - name: MOT17-10
+    detection_file: data/detections/MOT17/MOT17-10/det.txt
+    features_file: data/features/MOT17/MOT17-10/features.npy
+  - name: MOT17-11
+    detection_file: data/detections/MOT17/MOT17-11/det.txt
+    features_file: data/features/MOT17/MOT17-11/features.npy
+  - name: MOT17-13
+    detection_file: data/detections/MOT17/MOT17-13/det.txt
+    features_file: data/features/MOT17/MOT17-13/features.npy
+
+# Trackers to compare
+trackers:
+  - name: sort
+    config_file: configs/baselines/sort.yaml
+  - name: deepsort
+    config_file: configs/baselines/deepsort.yaml
+  - name: bytetrack
+    config_file: configs/baselines/bytetrack.yaml
+  - name: ocsort
+    config_file: configs/baselines/ocsort.yaml
+  - name: botsort
+    config_file: configs/baselines/botsort.yaml
+  - name: strongsort
+    config_file: configs/baselines/strongsort.yaml
+  - name: deep_ocsort
+    config_file: configs/baselines/deep_ocsort.yaml

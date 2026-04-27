@@ -1,0 +1,11 @@
+# DeepSORT baseline configuration
+# Source: Wojke et al., ICIP 2017 (nwojke/deep_sort)
+# Cost components: {iou, appearance}
+# Assignment stages: 1 (cascade matching by track age)
+
+# Hyperparameters (official defaults)
+max_dist: 0.2
+nn_budget: 100
+max_iou_distance: 0.7
+max_age: 70
+n_init: 3

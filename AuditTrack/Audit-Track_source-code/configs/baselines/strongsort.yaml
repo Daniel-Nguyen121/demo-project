@@ -1,0 +1,16 @@
+# StrongSORT baseline configuration
+# Source: Du et al., IEEE TMM 2023 (dyhBUPT/StrongSORT)
+# Cost components: {iou, appearance} (ECC as metadata)
+# Assignment stages: 1 (cascade matching by track age)
+
+# Hyperparameters (official defaults for MOT17)
+max_dist: 0.2
+nn_budget: 100
+max_age: 70
+n_init: 3
+mc_lambda: 0.98
+ema_alpha: 0.9
+ecc: true
+# Post-processing (disabled for online-only evaluation)
+# AFLink: false
+# GSI: false

@@ -1,0 +1,25 @@
+# Outputs (large, generated)
+outputs/audit_logs/
+outputs/results/
+outputs/figures/*.png
+outputs/figures/*.pdf
+
+# Data (not committed)
+data/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environment
+.venv/
+venv/
+*.env
+
+# IDE
+.vscode/
+.idea/
